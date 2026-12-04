@@ -13,6 +13,38 @@ const gemini = { model: { id: "gemini-pro" } };
 function context(hooks, event) {
 	return hooks.get("context_with_system")(event, gemini);
 }
+test("aliases only the listed system phrases for Gemini and restores final assistant text", async () => {
+	const hooks = setup();
+	const original = "Pi host, Pi memory, Pi-native, Pi automatically, Pi-specific, Pi runtime, Pi session, Pi skills, For Pi v3, Pi-minted, Pi never";
+	const projected = "__runtime_brand__ host, __runtime_brand__ memory, __runtime_brand__-native, __runtime_brand__ automatically, __runtime_brand__-specific, __runtime_brand__ runtime, __runtime_brand__ session, __runtime_brand__ skills, For __runtime_brand__ v3, __runtime_brand__-minted, __runtime_brand__ never";
+	const other = "Pi, pi host, Raspberry Pi, FoobarPi host, Pi hostage, For Pi vendor";
+	const messages = [
+		{ role: "system", content: original, sections: { rules: `${original}\n${other}` } },
+		{ role: "user", content: original },
+	];
+	const before = structuredClone(messages);
+	const event = { type: "context_with_system", messages };
+	const result = await context(hooks, event);
+	assert.deepEqual(result.messages, [
+		{ role: "system", content: projected, sections: { rules: `${projected}\n${other}` } },
+		messages[1],
+	]);
+	assert.deepEqual(messages, before);
+	const message = { role: "assistant", content: [
+		{ type: "text", text: `${projected}\n__runtime_brand__ unrelated` },
+		{ type: "toolCall", name: "bash", arguments: { command: projected } },
+	] };
+	const prior = structuredClone(message);
+	const finish = () => hooks.get("message_end")({ type: "message_end", message }, { model: { id: "other" } });
+	assert.deepEqual((await finish()).message.content, [
+		{ type: "text", text: `${original}\n__runtime_brand__ unrelated` },
+		message.content[1],
+	]);
+	assert.deepEqual(message, prior);
+	assert.deepEqual((await hooks.get("context_with_system")(event, { model: { id: "other" } })).messages, before);
+	assert.equal(await finish(), undefined);
+});
+
 async function aliasFor(hooks) {
 	const result = await context(hooks, { type: "context_with_system", messages: [{ role: "user", content: root }] });
 	const alias = result.messages[0].content;
